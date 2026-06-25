@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f5efe6;
+  --foreground: #171717;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.hero-bg {
+  background: linear-gradient(
+    135deg,
+    #f8f4ea,
+    #efe4d1
+  );
+}
+
+.bookshelf {
+  background: linear-gradient(
+    to bottom,
+    #7d5a50,
+    #4a2c2a
+  );
+}
+
+.book-card {
+  transition: all 0.3s ease;
+}
+
+.book-card:hover {
+  transform: translateY(-12px);
+}
+
+.gold-btn {
+  background: #d4af37;
+  color: white;
+}
+
+.paper-card {
+  background: white;
+  border-radius: 18px;
+  box-shadow:
+    0 5px 15px rgba(0,0,0,.1),
+    0 20px 35px rgba(0,0,0,.15);
+}

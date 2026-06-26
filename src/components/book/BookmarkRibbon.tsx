@@ -17,15 +17,19 @@ export default function BookmarkRibbon({ isBookmarked, onClick }: Props) {
       <motion.div
         initial={{ y: -60 }}
         animate={{
-          y: isBookmarked ? 0 : -35,
-          rotate: isBookmarked ? [0, -2, 2, -1, 1, 0] : 0,
+          y: isBookmarked ? 0 : -45,
+          rotate: isBookmarked ? [0, -1, 1, -0.5, 0.5, 0] : 0,
+        }}
+        whileHover={{
+          y: isBookmarked ? 8 : -20,
+          scale: 1.03,
         }}
         transition={{
           type: "spring",
-          stiffness: 120,
-          damping: 12,
+          stiffness: 140,
+          damping: 14,
           rotate: {
-            duration: 1.5,
+            duration: 1.2,
             ease: "easeInOut",
           },
         }}
@@ -33,41 +37,71 @@ export default function BookmarkRibbon({ isBookmarked, onClick }: Props) {
       >
         {/* Leather/Velvet Ribbon Body */}
         <div
-          className={`w-5 shadow-lg transition-colors duration-300 ${
+          className={`w-6.5 shadow-xl transition-all duration-300 ${
             isBookmarked
-              ? "h-36 bg-gradient-to-b from-[#800020] to-[#b3002d]" // Burgundy red velvet
-              : "h-24 bg-gradient-to-b from-amber-700/50 to-amber-800/60 group-hover:from-amber-600 group-hover:to-amber-700"
+              ? "h-36 bg-gradient-to-b from-[#72091e] via-[#bd1833] to-[#4d020e] border-x-2 border-dashed border-amber-400/40" // Burgundy velvet with gold borders
+              : "h-24 bg-gradient-to-b from-amber-950/20 via-amber-800/25 to-amber-950/30 border-x border-amber-900/10 backdrop-blur-[1px] group-hover:from-amber-800/35 group-hover:to-amber-900/45"
           }`}
         >
           {/* Subtle line pattern on ribbon */}
-          <div className="w-full h-full opacity-10 border-x border-white/20" />
+          <div className="w-full h-full opacity-20 border-x border-white/10" />
         </div>
 
-        {/* Brass Weighted Tag at Bottom */}
+        {/* Elegant Brass/Gold Medallion at Bottom */}
         <div
-          className={`w-7 h-5 rounded-sm relative -mt-0.5 shadow-md flex items-center justify-center border transition-all duration-300 ${
+          className={`w-9 h-9 rounded-full relative -mt-1 shadow-2xl flex items-center justify-center border-2 transition-all duration-300 ${
             isBookmarked
-              ? "bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 border-amber-400" // Polished Gold/Brass
-              : "bg-gradient-to-br from-amber-600/50 via-amber-700/50 to-amber-900/50 border-amber-800/30"
+              ? "bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 border-amber-100 scale-105" // Polished gold/brass
+              : "bg-gradient-to-br from-amber-700/30 via-amber-800/20 to-amber-950/40 border-amber-900/20"
           }`}
         >
           {/* Engraving detail */}
-          <div className="w-5 h-3 border border-black/10 rounded-sm flex items-center justify-center">
+          <div className={`w-7 h-7 border rounded-full flex items-center justify-center transition-all ${
+            isBookmarked ? "border-amber-200/45 bg-[#72091e]/5" : "border-amber-950/10"
+          }`}>
             <span
-              className={`text-[8px] font-sans font-extrabold ${
-                isBookmarked ? "text-amber-950/80" : "text-amber-950/40"
+              className={`text-[10px] font-sans font-extrabold transition-all duration-300 ${
+                isBookmarked ? "text-amber-950 drop-shadow-md animate-pulse" : "text-amber-950/20"
               }`}
             >
               ★
             </span>
           </div>
+        </div>
 
-          {/* Ribbon Tail Ribbon Cut Out */}
-          <div
-            className={`absolute bottom-[-6px] left-0 w-0 h-0 border-l-[14px] border-r-[14px] border-t-[6px] border-transparent transition-colors duration-300 ${
-              isBookmarked ? "border-t-[#d4af37]" : "border-t-amber-800/40"
+        {/* Tassel Connection and Body */}
+        <div className="flex flex-col items-center -mt-0.5 select-none pointer-events-none">
+          {/* Gold loop connection */}
+          <div className={`w-[2px] h-2.5 bg-gradient-to-b transition-colors duration-300 ${
+            isBookmarked ? "from-amber-400 to-amber-600" : "from-amber-900/20 to-amber-950/20"
+          }`} />
+          
+          {/* Tassel Knot/Head */}
+          <div className={`w-4 h-1.5 rounded-sm border-t transition-colors duration-300 ${
+            isBookmarked 
+              ? "bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-600 border-amber-200 shadow-sm" 
+              : "bg-gradient-to-r from-amber-800/30 to-amber-950/30 border-amber-900/10"
+          }`} />
+          
+          {/* Tassel Threads (fringes) */}
+          <div 
+            className={`w-4.5 h-8 transition-colors duration-300 shadow-lg ${
+              isBookmarked 
+                ? "bg-gradient-to-b from-[#72091e] via-[#bd1833] to-[#4d020e]" // Deep ruby threads
+                : "bg-gradient-to-b from-amber-850/20 to-amber-950/25"
             }`}
-          />
+            style={{
+              clipPath: "polygon(15% 0%, 85% 0%, 100% 100%, 0% 100%)"
+            }}
+          >
+            {/* Fine Thread Details */}
+            <div className="w-full h-full opacity-40 border-x border-white/20 flex justify-between px-0.5">
+              <div className="w-[0.5px] h-full bg-white/30" />
+              <div className="w-[0.5px] h-full bg-white/30" />
+              <div className="w-[0.5px] h-full bg-white/30" />
+              <div className="w-[0.5px] h-full bg-white/30" />
+            </div>
+          </div>
         </div>
 
         {/* Decorative metal string loop on top */}

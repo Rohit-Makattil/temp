@@ -1,13 +1,17 @@
+/* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
 import UploadModal from "../../components/dashboard/UploadModal";
 import { Document, Page, pdfjs } from "react-pdf";
+import { motion } from "framer-motion";
+import BookHardcover from "../../components/dashboard/BookHardcover";
 import { 
-  BookOpen, Clock, Search, SlidersHorizontal, Grid, List, 
-  Flame, Bookmark, Award, Play, ChevronRight, BookOpenCheck
+  BookOpen, Clock, Search, Flame, Bookmark, Award, Play, 
+  ChevronRight, BookOpenCheck, Heart, Star
 } from "lucide-react";
 
 pdfjs.GlobalWorkerOptions.workerSrc =
@@ -20,21 +24,16 @@ interface Book {
   currentPage: number;
   lastOpened: string;
   pdfUrl?: string;
+  is_favorite?: boolean;
 }
 
-const BOOK_COVERS = [
-  { bg: "#4a1c1c", spine: "#331212" }, // Crimson
-  { bg: "#1a365d", spine: "#10203b" }, // Navy
-  { bg: "#1b4d3e", spine: "#0f3026" }, // Emerald
-  { bg: "#3c1b5d", spine: "#230f37" }, // Purple
-  { bg: "#4a3b32", spine: "#332720" }, // Leather
-];
-
 export default function Dashboard() {
+  const router = useRouter();
   const [books, setBooks] = useState<Book[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  const [sortBy, setSortBy] = useState<"lastOpened" | "title" | "progress">("lastOpened");
+  const [sortBy, setSortBy] = useState<"lastOpened" | "title" | "progress" | "favoritesFirst">("lastOpened");
+  const [openingBookId, setOpeningBookId] = useState<string | null>(null);
   
   // PDF page count registry
   const [numPagesMap, setNumPagesMap] = useState<Record<string, number>>({});
@@ -43,11 +42,7 @@ export default function Dashboard() {
   const [streak, setStreak] = useState(0);
   const [totalPagesRead, setTotalPagesRead] = useState(0);
 
-  useEffect(() => {
-    loadLibraryData();
-  }, []);
-
-  async function loadLibraryData() {
+  const loadLibraryData = useCallback(async () => {
     setLoading(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -119,6 +114,7 @@ export default function Dashboard() {
           ...book,
           currentPage: prog?.current_page || 0,
           lastOpened: prog?.updated_at || new Date(0).toISOString(),
+          is_favorite: book.is_favorite || false,
         };
       });
 
@@ -145,16 +141,54 @@ export default function Dashboard() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    loadLibraryData();
+  }, [loadLibraryData]);
 
   const handlePdfLoadSuccess = (bookId: string, numPages: number) => {
     setNumPagesMap((prev) => ({ ...prev, [bookId]: numPages }));
+  };
+
+  async function toggleFavorite(bookId: string, currentFavState: boolean) {
+    const nextFavState = !currentFavState;
+    
+    // Update local state first (optimistic UI)
+    setBooks(prev => prev.map(b => b.id === bookId ? { ...b, is_favorite: nextFavState } : b));
+
+    try {
+      const { error } = await supabase
+        .from("books")
+        .update({ is_favorite: nextFavState })
+        .eq("id", bookId);
+
+      if (error) {
+        console.error("Error updating favorite in database:", error);
+        // Revert on database error
+        setBooks(prev => prev.map(b => b.id === bookId ? { ...b, is_favorite: currentFavState } : b));
+      }
+    } catch (e) {
+      console.error(e);
+      setBooks(prev => prev.map(b => b.id === bookId ? { ...b, is_favorite: currentFavState } : b));
+    }
+  }
+
+  const handleBookClick = (e: React.MouseEvent, bookId: string) => {
+    e.preventDefault();
+    setOpeningBookId(bookId);
+    setTimeout(() => {
+      router.push(`/read/${bookId}`);
+    }, 850); // Wait for the 3D slide & flip open transition
   };
 
   // Filter and sort books
   const filteredBooks = books
     .filter((b) => b.title.toLowerCase().includes(searchTerm.toLowerCase()))
     .sort((a, b) => {
+      if (sortBy === "favoritesFirst") {
+        return (b.is_favorite ? 1 : 0) - (a.is_favorite ? 1 : 0);
+      }
       if (sortBy === "title") return a.title.localeCompare(b.title);
       if (sortBy === "progress") {
         const aTotal = numPagesMap[a.id] || 1;
@@ -167,6 +201,10 @@ export default function Dashboard() {
       return new Date(b.lastOpened).getTime() - new Date(a.lastOpened).getTime();
     });
 
+  // Split into favorites and standard lists
+  const favoriteBooks = filteredBooks.filter((b) => b.is_favorite);
+  const otherBooks = filteredBooks; // Shelf sorted lists will contain books based on sortBy
+
   // Recent book for Hero Continue Reading section
   const recentBook = books
     .filter(b => b.currentPage > 0)
@@ -176,6 +214,144 @@ export default function Dashboard() {
   const recentProgressPercent = recentBook ? (recentBook.currentPage / recentTotalPages) * 100 : 0;
   const remainingPages = recentBook ? Math.max(0, recentTotalPages - recentBook.currentPage) : 0;
   const estMinutesLeft = Math.ceil(remainingPages * 1.2); // 1.2 min per page average
+
+  const renderShelf = (booksList: Book[], shelfTitle: string, isFavoritesShelf = false) => {
+    if (booksList.length === 0) return null;
+
+    return (
+      <div className="space-y-6">
+        <h4 className="text-lg font-serif font-bold text-amber-950/80 border-b border-amber-900/10 pb-1.5 flex items-center gap-2">
+          {isFavoritesShelf ? <Star className="text-amber-600 fill-amber-500" size={18} /> : <BookOpen className="text-amber-800" size={18} />}
+          <span>{shelfTitle}</span>
+          <span className="text-xs bg-amber-800/10 px-2 py-0.5 rounded-full font-sans text-amber-900 font-normal">
+            {booksList.length} volumes
+          </span>
+        </h4>
+
+        {/* The Bookshelves Grid */}
+        <div className="flex flex-col gap-16 pt-4">
+          {/* Render shelves, grouping books in chunks of 5 per shelf */}
+          {Array.from(new Array(Math.ceil(booksList.length / 5)), (_, shelfIndex) => {
+            const shelfBooks = booksList.slice(shelfIndex * 5, shelfIndex * 5 + 5);
+            
+            return (
+              <div key={shelfIndex} className="relative flex flex-col pt-4 pb-0 [perspective:1000px]">
+                {/* Shelf Background wooden texture board */}
+                <div 
+                  className="absolute inset-0 border border-amber-950/5 rounded shadow-[inset_0_4px_20px_rgba(0,0,0,0.06)] -z-10 pointer-events-none"
+                  style={{
+                    backgroundColor: isFavoritesShelf ? "#dfccb7" : "#e4d5c3",
+                    opacity: 0.25
+                  }}
+                />
+
+                {/* Books Container */}
+                <div className="flex justify-around items-end px-6 gap-2 flex-wrap min-h-[192px] z-20">
+                  {shelfBooks.map((book) => {
+                    const totalBookPages = numPagesMap[book.id] || 150;
+                    const progressPct = (book.currentPage / totalBookPages) * 100;
+                    const isFinished = book.currentPage >= totalBookPages && book.currentPage > 0;
+                    const isFav = book.is_favorite || false;
+                    const isOpening = openingBookId === book.id;
+
+                    return (
+                      <div key={book.id} className="relative flex flex-col items-center group pb-1.5">
+                        {/* Hidden loader to fetch page counts */}
+                        {book.pdfUrl && !numPagesMap[book.id] && (
+                          <div className="hidden">
+                            <Document 
+                              file={book.pdfUrl} 
+                              onLoadSuccess={({ numPages }) => handlePdfLoadSuccess(book.id, numPages)}
+                            >
+                              <Page pageNumber={1} width={10} />
+                            </Document>
+                          </div>
+                        )}
+
+                        {/* Heart Favorite Toggle Button */}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            toggleFavorite(book.id, isFav);
+                          }}
+                          className={`absolute top-0 right-0 z-30 p-1.5 rounded-full bg-white/95 border border-amber-900/10 shadow-md cursor-pointer transition transform scale-75 group-hover:scale-95 group-hover:opacity-100 opacity-0 ${
+                            isFav ? "opacity-100 scale-90 text-red-500 hover:text-red-600" : "text-gray-400 hover:text-red-500"
+                          }`}
+                        >
+                          <Heart size={14} className={isFav ? "fill-current" : ""} />
+                        </button>
+
+                        {/* 3D Dynamic Hardcover with page scaling */}
+                        <div 
+                          onClick={(e) => handleBookClick(e, book.id)}
+                          className="relative"
+                        >
+                          <motion.div
+                            animate={isOpening ? {
+                              y: -25,
+                              rotateY: -90,
+                              scale: 1.15,
+                              z: 200,
+                              opacity: [1, 1, 0],
+                              transition: { duration: 0.8, ease: "easeInOut" }
+                            } : {}}
+                            className="relative"
+                          >
+                            <BookHardcover
+                              bookId={book.id}
+                              title={book.title}
+                              totalPages={totalBookPages}
+                              pdfUrl={book.pdfUrl}
+                              progressPct={progressPct}
+                              isFinished={isFinished}
+                            />
+                          </motion.div>
+                        </div>
+
+                        {/* Title & Page progress details below shelf */}
+                        <div className="mt-3 text-center max-w-[120px] font-sans">
+                          <h5 className="text-[11px] font-serif font-bold truncate text-[#3E2714]">{book.title}</h5>
+                          <p className="text-[9px] text-amber-900/60 mt-0.5">
+                            {book.currentPage} / {numPagesMap[book.id] || "..."} pages
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Wooden Shelf Top Flat Surface */}
+                <div 
+                  className="w-full h-3.5 border-t border-amber-950/20 shadow-inner z-10"
+                  style={{
+                    background: isFavoritesShelf 
+                      ? "linear-gradient(to bottom, #721b1b 0%, #4a0d0d 100%)" // Rich Mahogany for favorites
+                      : "linear-gradient(to bottom, #8a5a36 0%, #633e21 100%)", // Classic oak for standard
+                    transform: "rotateX(15deg)",
+                    transformOrigin: "bottom center"
+                  }}
+                />
+                
+                {/* Wooden Shelf Front Edge Lip */}
+                <div 
+                  className="w-full h-4 rounded-b shadow-[0_8px_16px_rgba(0,0,0,0.25)] border-t z-10 flex items-center justify-center"
+                  style={{
+                    background: isFavoritesShelf 
+                      ? "linear-gradient(to bottom, #4a0d0d 0%, #2a0505 100%)" 
+                      : "linear-gradient(to bottom, #633e21 0%, #402511 100%)",
+                    borderColor: isFavoritesShelf ? "#903030" : "#805030"
+                  }}
+                >
+                  <div className="w-[98%] h-[1px] bg-amber-500/20 opacity-60" />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[#FAF6EE] text-[#2b1f13] font-serif selection:bg-amber-200">
@@ -210,25 +386,19 @@ export default function Dashboard() {
           <section className="bg-gradient-to-br from-[#FAF8F5] to-[#FCFAF5] border border-amber-900/15 p-8 rounded-2xl shadow-xl flex flex-col md:flex-row gap-8 items-center relative overflow-hidden">
             <div className="absolute top-0 right-0 w-24 h-24 bg-amber-100 rounded-bl-full opacity-30 pointer-events-none" />
             
-            {/* 3D Book Cover Cover preview */}
-            <div className="relative w-36 h-52 [perspective:1000px] flex-shrink-0">
-              <div 
-                className="w-full h-full rounded-md shadow-2xl overflow-hidden border border-amber-950/20 [transform:rotateY(-15deg)] [transform-style:preserve-3d]"
-                style={{ backgroundColor: BOOK_COVERS[0].bg }}
-              >
-                {recentBook.pdfUrl && (
-                  <div className="absolute inset-0 pointer-events-none">
-                    <Document file={recentBook.pdfUrl}>
-                      <Page pageNumber={1} width={144} renderTextLayer={false} renderAnnotationLayer={false} />
-                    </Document>
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent flex flex-col justify-end p-4">
-                  <h4 className="text-white text-xs font-bold uppercase tracking-wider">{recentBook.title}</h4>
-                </div>
-              </div>
-              {/* Cover thickness depth */}
-              <div className="absolute top-1 bottom-1 right-[-4px] w-2 bg-amber-50 rounded-r border-r border-y border-amber-900/10 [transform:rotateY(90deg)]" />
+            {/* Hardcover Cover Preview */}
+            <div 
+              onClick={(e) => handleBookClick(e, recentBook.id)} 
+              className="flex-shrink-0"
+            >
+              <BookHardcover
+                bookId={recentBook.id}
+                title={recentBook.title}
+                totalPages={recentTotalPages}
+                pdfUrl={recentBook.pdfUrl}
+                progressPct={recentProgressPercent}
+                isFinished={recentBook.currentPage >= recentTotalPages}
+              />
             </div>
 
             {/* Read Stats & Resume button */}
@@ -241,30 +411,30 @@ export default function Dashboard() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 py-2 border-y border-amber-900/10 font-sans">
                 <div>
                   <div className="text-[10px] text-amber-900/50 uppercase font-bold">Progress</div>
-                  <div className="text-lg font-bold text-amber-950">{recentProgressPercent.toFixed(0)}%</div>
+                  <div className="text-lg font-bold text-[#3E2714]">{recentProgressPercent.toFixed(0)}%</div>
                 </div>
                 <div>
                   <div className="text-[10px] text-amber-900/50 uppercase font-bold">Current Page</div>
-                  <div className="text-lg font-bold text-amber-950">Page {recentBook.currentPage}</div>
+                  <div className="text-lg font-bold text-[#3E2714]">Page {recentBook.currentPage}</div>
                 </div>
                 <div>
                   <div className="text-[10px] text-amber-900/50 uppercase font-bold">Pages Left</div>
-                  <div className="text-lg font-bold text-amber-950">{remainingPages} pages</div>
+                  <div className="text-lg font-bold text-[#3E2714]">{remainingPages} pages</div>
                 </div>
                 <div>
                   <div className="text-[10px] text-amber-900/50 uppercase font-bold">Time Remaining</div>
-                  <div className="text-lg font-bold text-amber-950">~{estMinutesLeft} min</div>
+                  <div className="text-lg font-bold text-[#3E2714]">~{estMinutesLeft} min</div>
                 </div>
               </div>
 
               <div className="flex flex-col sm:flex-row items-center gap-4 pt-2">
-                <Link
-                  href={`/read/${recentBook.id}`}
+                <button
+                  onClick={(e) => handleBookClick(e, recentBook.id)}
                   className="w-full sm:w-auto flex items-center justify-center gap-2 bg-gradient-to-br from-amber-700 to-amber-900 hover:from-amber-800 hover:to-amber-950 text-white px-6 py-3.5 rounded-xl text-md font-bold shadow-lg transition duration-300 transform active:scale-98 cursor-pointer font-sans"
                 >
                   <Play className="fill-white" size={16} />
                   <span>Resume Reading</span>
-                </Link>
+                </button>
                 <span className="text-xs text-amber-900/40 italic">Last opened {new Date(recentBook.lastOpened).toLocaleDateString()}</span>
               </div>
             </div>
@@ -285,13 +455,13 @@ export default function Dashboard() {
                   strokeLinecap="round"
                 />
               </svg>
-              <div className="absolute text-sm font-sans font-bold text-amber-950">{recentProgressPercent.toFixed(0)}%</div>
+              <div className="absolute text-sm font-sans font-bold text-[#3E2714]">{recentProgressPercent.toFixed(0)}%</div>
             </div>
           </section>
         )}
 
         {/* LIBRARY SHELF SECTION */}
-        <section className="space-y-6">
+        <section className="space-y-12">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4 border-b border-amber-900/10 pb-4">
             <h3 className="text-2xl font-bold text-[#3E2714] flex items-center gap-2">
               <BookOpenCheck className="text-amber-800" size={24} />
@@ -336,6 +506,14 @@ export default function Dashboard() {
                 >
                   Progress
                 </button>
+                <button
+                  onClick={() => setSortBy("favoritesFirst")}
+                  className={`px-3 py-1 text-xs rounded transition cursor-pointer ${
+                    sortBy === "favoritesFirst" ? "bg-amber-800 text-white font-bold" : "text-amber-900/60 hover:bg-amber-100"
+                  }`}
+                >
+                  Favorites
+                </button>
               </div>
             </div>
           </div>
@@ -353,105 +531,12 @@ export default function Dashboard() {
               </p>
             </div>
           ) : (
-            /* Redesigned 3D Bookshelves */
-            <div className="flex flex-col gap-14">
-              {/* Group books in lists of 4 to represent wooden shelves */}
-              {Array.from(new Array(Math.ceil(filteredBooks.length / 4)), (_, shelfIndex) => {
-                const shelfBooks = filteredBooks.slice(shelfIndex * 4, shelfIndex * 4 + 4);
-                
-                return (
-                  <div key={shelfIndex} className="relative flex flex-col pt-6">
-                    {/* Books list rendering */}
-                    <div className="flex justify-around items-end px-10 gap-6 flex-wrap">
-                      {shelfBooks.map((book, index) => {
-                        const globalIndex = shelfIndex * 4 + index;
-                        const coverStyle = BOOK_COVERS[globalIndex % BOOK_COVERS.length];
-                        const totalBookPages = numPagesMap[book.id] || 150;
-                        const progressPct = (book.currentPage / totalBookPages) * 100;
-                        const isFinished = book.currentPage >= totalBookPages && book.currentPage > 0;
-
-                        return (
-                          <div key={book.id} className="flex flex-col items-center group">
-                            {/* Hidden Document only to fetch page count inside shelf loading */}
-                            {book.pdfUrl && !numPagesMap[book.id] && (
-                              <div className="hidden">
-                                <Document 
-                                  file={book.pdfUrl} 
-                                  onLoadSuccess={({ numPages }) => handlePdfLoadSuccess(book.id, numPages)}
-                                >
-                                  <Page pageNumber={1} width={10} />
-                                </Document>
-                              </div>
-                            )}
-
-                            {/* 3D BOOK COVER ELEMENT */}
-                            <Link href={`/read/${book.id}`}>
-                              <div className="relative w-32 h-48 [perspective:1000px] cursor-pointer">
-                                {/* Preserved 3D cover components */}
-                                <div 
-                                  className="relative w-full h-full rounded-md shadow-2xl transition-transform duration-500 [transform-style:preserve-3d] group-hover:[transform:rotateY(-24deg)_translateZ(10px)_rotateX(2deg)]"
-                                >
-                                  {/* Book Face Cover */}
-                                  <div 
-                                    className="absolute inset-0 w-full h-full rounded-md [backface-visibility:hidden] overflow-hidden border border-amber-950/20 z-10 shadow-md flex flex-col justify-between"
-                                    style={{ backgroundColor: coverStyle.bg }}
-                                  >
-                                    {/* Render dynamic background PDF page */}
-                                    {book.pdfUrl && (
-                                      <div className="absolute inset-0 opacity-40 mix-blend-overlay scale-110 pointer-events-none origin-center">
-                                        <Document file={book.pdfUrl}>
-                                          <Page pageNumber={1} width={128} renderTextLayer={false} renderAnnotationLayer={false} />
-                                        </Document>
-                                      </div>
-                                    )}
-
-                                    {/* Gold framing lines */}
-                                    <div className="absolute inset-1.5 border border-amber-500/20 rounded pointer-events-none" />
-
-                                    {/* Gold leather cover details */}
-                                    <div className="p-3.5 z-20 flex flex-col justify-between h-full bg-gradient-to-b from-black/40 via-transparent to-black/60">
-                                      <div className="w-full h-0.5 bg-amber-500/20" />
-                                      
-                                      <div className="space-y-1">
-                                        <h4 className="text-white text-[11px] leading-tight font-serif font-bold uppercase tracking-wider line-clamp-3 select-none drop-shadow-md">
-                                          {book.title}
-                                        </h4>
-                                        <div className="flex justify-between items-center text-[9px] text-amber-300 font-sans tracking-wide">
-                                          <span>{progressPct.toFixed(0)}% Read</span>
-                                          {isFinished && <span className="text-green-300 text-[8px] font-bold uppercase">Done</span>}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  {/* 3D Spine page */}
-                                  <div 
-                                    className="absolute top-0 bottom-0 left-0 w-3 rounded-l-md origin-left [transform:rotateY(-90deg)_translateX(-50%)] shadow-[inset_-3px_0_6px_rgba(0,0,0,0.5)] z-20"
-                                    style={{ backgroundColor: coverStyle.spine }}
-                                  />
-
-                                  {/* 3D Pages depth (Right side stack) */}
-                                  <div className="absolute top-1 bottom-1 right-[-3px] w-1.5 bg-[#eae7df] border-y border-r border-gray-300 rounded-r-sm [transform:rotateY(90deg)] z-0 shadow-sm" />
-                                </div>
-                              </div>
-                            </Link>
-
-                            {/* Hover info panel details */}
-                            <div className="mt-4 text-center select-none max-w-[130px] font-sans">
-                              <h5 className="text-xs font-serif font-bold truncate text-[#3E2714]">{book.title}</h5>
-                              <p className="text-[10px] text-amber-900/50 mt-0.5">
-                                {book.currentPage} / {numPagesMap[book.id] || "..."} pages
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {/* wooden shelf element */}
-                    <div className="w-full h-4 bg-gradient-to-b from-[#6e482b] to-[#452712] rounded-sm shadow-[0_4px_10px_rgba(0,0,0,0.15)] border-t border-[#96633d] mt-2 z-10" />
-                  </div>
-                );
-              })}
+            <div className="space-y-12">
+              {/* FAVORITES BOOKSHELF */}
+              {renderShelf(favoriteBooks, "Favorite Volumes", true)}
+              
+              {/* REGULAR BOOKSHELF */}
+              {renderShelf(otherBooks, "All Library Volumes", false)}
             </div>
           )}
         </section>

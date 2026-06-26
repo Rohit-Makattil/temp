@@ -1,9 +1,12 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
 import { Document, Page, pdfjs } from "react-pdf";
 import HTMLFlipBook from "react-pageflip";
 import React, { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen } from "lucide-react";
+import DrawingCanvas from "./DrawingCanvas";
+import HandwrittenNote from "./HandwrittenNote";
 
 // -----------------------------------------------------------------------
 // PDF.js worker – served locally from /public to avoid version mismatch
@@ -19,7 +22,7 @@ interface Props {
   highlights: any[];
   notes: any[];
   bookTitle?: string;
-  onLoadSuccess: (data: { numPages: number }) => void;
+  onLoadSuccess: (data: { numPages: number; pdfDocument: any }) => void;
   onPageFlip: (newPageNumber: number) => void;
   flipBookRef: React.RefObject<HTMLFlipBook | null>;
   onPageClick: (x: number, y: number, pageNum: number) => void;
@@ -27,6 +30,17 @@ interface Props {
   onSavePendingNote: (text: string, color: string) => void;
   onCancelPendingNote: () => void;
   onDeleteNote: (noteId: string) => void;
+  highlightModeActive?: boolean;
+  
+  // Drawing states
+  pageAnnotations: Record<number, { paths: any[]; noteCards: any[] }>;
+  onSaveAnnotations: (pageNum: number, paths: any[], noteCards: any[]) => void;
+  drawModeActive: boolean;
+  activeDrawTool: "pencil" | "highlighter" | "eraser" | "rectangle" | "circle" | "arrow" | "line";
+  drawColor: string;
+  drawWidth: number;
+  drawOpacity: number;
+  searchHighlightWord: string | null;
 }
 
 // -----------------------------------------------------------------------
@@ -34,11 +48,11 @@ interface Props {
 // -----------------------------------------------------------------------
 const BookPage = forwardRef<
   HTMLDivElement,
-  { children: React.ReactNode; pageNum: number; isCover?: boolean }
->(({ children, isCover = false }, ref) => (
+  { children: React.ReactNode; pageNum: number; isCover?: boolean; highlightModeActive?: boolean }
+>(({ children, isCover = false, highlightModeActive = false }, ref) => (
   <div
     ref={ref}
-    className="h-full w-full select-none overflow-hidden relative bg-[#FAF8F5]"
+    className={`h-full w-full overflow-hidden relative bg-[#FAF8F5] ${highlightModeActive ? "select-text" : "select-none"}`}
     data-density={isCover ? "hard" : "soft"}
   >
     {children}
@@ -64,6 +78,15 @@ export default function VirtualBook({
   onSavePendingNote,
   onCancelPendingNote,
   onDeleteNote,
+  highlightModeActive = false,
+  pageAnnotations,
+  onSaveAnnotations,
+  drawModeActive,
+  activeDrawTool,
+  drawColor,
+  drawWidth,
+  drawOpacity,
+  searchHighlightWord,
 }: Props) {
   const [isMobile, setIsMobile] = useState(false);
   const [noteInputText, setNoteInputText] = useState("");
@@ -86,6 +109,40 @@ export default function VirtualBook({
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
+
+  // DOM Text Highlight Effect for Search matches
+  useEffect(() => {
+    if (!searchHighlightWord) {
+      document.querySelectorAll(".react-pdf__Page mark.search-highlight").forEach((mark) => {
+        const parent = mark.parentNode;
+        if (parent) {
+          parent.replaceChild(document.createTextNode(mark.textContent || ""), mark);
+          parent.normalize();
+        }
+      });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      const textLayers = document.querySelectorAll(".react-pdf__Page__textLayer");
+      textLayers.forEach((layer) => {
+        const spans = layer.querySelectorAll("span");
+        spans.forEach((span) => {
+          const originalText = span.textContent || "";
+          if (originalText.toLowerCase().includes(searchHighlightWord.toLowerCase())) {
+            const escapeReg = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const regex = new RegExp(`(${escapeReg(searchHighlightWord)})`, "gi");
+            span.innerHTML = originalText.replace(
+              regex,
+              `<mark class="search-highlight bg-amber-400/80 text-black font-semibold px-0.5 rounded shadow-sm animate-flash-highlight">$1</mark>`
+            );
+          }
+        });
+      });
+    }, 200);
+
+    return () => clearTimeout(timer);
+  }, [pageNumber, searchHighlightWord]);
 
   // Recalculate flipbook dimensions based on the PDF's actual aspect ratio.
   // Target: the open book (2 pages side-by-side) fills ~82% of the viewport.
@@ -115,8 +172,8 @@ export default function VirtualBook({
   // Called once PDF loads – read the first page viewport to get the real ratio
   const handleDocumentLoadSuccess = useCallback(
     async (pdf: any) => {
-      // Pass numPages upstream
-      onLoadSuccess({ numPages: pdf.numPages });
+      // Pass numPages and pdfDocument upstream
+      onLoadSuccess({ numPages: pdf.numPages, pdfDocument: pdf });
       try {
         const page = await pdf.getPage(1);
         const vp = page.getViewport({ scale: 1 });
@@ -216,6 +273,7 @@ export default function VirtualBook({
   // Page click
   // ------------------------------------------------------------------
   const handlePageClick = (e: React.MouseEvent<HTMLDivElement>, pageNum: number) => {
+    if (highlightModeActive) return; // Prevent creating notes in highlight mode
     const selection = window.getSelection();
     if (selection?.toString().trim().length) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -251,7 +309,16 @@ export default function VirtualBook({
                   <div className="w-16 h-[2px] bg-amber-500/40 mx-auto mt-4" />
                 </div>
                 <div className="shadow-2xl overflow-hidden border border-amber-950/40 rounded-sm bg-white" style={{ width: Math.floor(pageWidth * 0.28), height: Math.floor(pageHeight * 0.28) }}>
-                  <Page pageNumber={1} width={Math.floor(pageWidth * 0.28)} renderTextLayer={false} renderAnnotationLayer={false} loading={<div className="w-full h-full bg-[#FAF8F5] animate-pulse" />} />
+                  <div
+                    style={{
+                      width: Math.floor(pageWidth * 0.28) * 1.8,
+                      height: Math.floor(pageHeight * 0.28) * 1.8,
+                      transform: "scale(0.555556)",
+                      transformOrigin: "top left",
+                    }}
+                  >
+                    <Page pageNumber={1} width={Math.floor(pageWidth * 0.28) * 1.8} renderTextLayer={false} renderAnnotationLayer={false} loading={<div className="w-full h-full bg-[#FAF8F5] animate-pulse" />} />
+                  </div>
                 </div>
                 <div className="mb-4 text-center">
                   <span className="text-amber-300/60 font-serif text-xs italic tracking-wider">Interactive Hardcover</span>
@@ -286,7 +353,7 @@ export default function VirtualBook({
         const isLeftPage = pdfPageNum % 2 === 0;
 
         pages.push(
-          <BookPage key={`page-${pdfPageNum}`} pageNum={pdfPageNum}>
+          <BookPage key={`page-${pdfPageNum}`} pageNum={pdfPageNum} highlightModeActive={highlightModeActive || drawModeActive}>
             {/* Light-sweep shimmer during flip */}
             <div
               className={`absolute inset-0 z-50 pointer-events-none transition-opacity duration-300 ${isFlipping ? "opacity-100" : "opacity-0"}`}
@@ -295,7 +362,13 @@ export default function VirtualBook({
 
             <div
               onClick={(e) => isPageValid && handlePageClick(e, pdfPageNum)}
-              className="relative w-full h-full cursor-text"
+              onMouseDown={(e) => (highlightModeActive || drawModeActive) && e.stopPropagation()}
+              onMouseUp={(e) => (highlightModeActive || drawModeActive) && e.stopPropagation()}
+              onMouseMove={(e) => (highlightModeActive || drawModeActive) && e.stopPropagation()}
+              onTouchStart={(e) => (highlightModeActive || drawModeActive) && e.stopPropagation()}
+              onTouchEnd={(e) => (highlightModeActive || drawModeActive) && e.stopPropagation()}
+              onTouchMove={(e) => (highlightModeActive || drawModeActive) && e.stopPropagation()}
+              className={`relative w-full h-full ${highlightModeActive ? "cursor-text select-text" : drawModeActive ? "cursor-crosshair" : "cursor-grab select-none"}`}
             >
               {isPageValid ? (
                 isVisible ? (
@@ -306,24 +379,87 @@ export default function VirtualBook({
                     className="relative overflow-hidden"
                     style={{ width: pageWidth, height: pageHeight }}
                   >
-                    <Page
-                      pageNumber={pdfPageNum}
-                      width={pageWidth}
-                      renderTextLayer
-                      renderAnnotationLayer
-                      loading={
-                        <div
-                          className="flex items-center justify-center bg-[#FAF8F5]"
-                          style={{ width: pageWidth, height: pageHeight }}
-                        >
-                          <div className="animate-pulse text-amber-900/40 font-serif text-sm">Loading…</div>
-                        </div>
-                      }
-                    />
+                    <div
+                      style={{
+                        width: pageWidth * 1.8,
+                        height: pageHeight * 1.8,
+                        transform: "scale(0.555556)",
+                        transformOrigin: "top left",
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                      }}
+                    >
+                      <Page
+                        pageNumber={pdfPageNum}
+                        width={pageWidth * 1.8}
+                        renderTextLayer
+                        renderAnnotationLayer
+                        loading={
+                          <div
+                            className="flex items-center justify-center bg-[#FAF8F5]"
+                            style={{ width: pageWidth * 1.8, height: pageHeight * 1.8 }}
+                          >
+                            <div className="animate-pulse text-amber-900/40 font-serif text-sm">Loading…</div>
+                          </div>
+                        }
+                      />
+                    </div>
                     {/* Highlights overlay */}
                     <div className="absolute inset-0 pointer-events-none select-none z-10">{renderHighlights(pdfPageNum)}</div>
                     {/* Sticky notes overlay */}
                     <div className="absolute inset-0 pointer-events-none z-20">{renderStickyNotes(pdfPageNum)}</div>
+
+                    {/* Vector drawing overlay */}
+                    {isPageValid && isVisible && (
+                      <DrawingCanvas
+                        width={pageWidth}
+                        height={pageHeight}
+                        drawModeActive={drawModeActive}
+                        activeDrawTool={activeDrawTool}
+                        drawColor={drawColor}
+                        drawWidth={drawWidth}
+                        drawOpacity={drawOpacity}
+                        savedPaths={pageAnnotations[pdfPageNum]?.paths || []}
+                        onPathsChange={(newPaths) => {
+                          onSaveAnnotations(pdfPageNum, newPaths, pageAnnotations[pdfPageNum]?.noteCards || []);
+                        }}
+                      />
+                    )}
+
+                    {/* Floating handwritten notes cards */}
+                    {isPageValid && isVisible && (pageAnnotations[pdfPageNum]?.noteCards || []).map((card: any) => (
+                      <HandwrittenNote
+                        key={card.id}
+                        note={card}
+                        pageWidth={pageWidth}
+                        pageHeight={pageHeight}
+                        drawModeActive={drawModeActive}
+                        drawColor={drawColor}
+                        drawWidth={drawWidth}
+                        onUpdate={(updatedCard) => {
+                          const currentCards = pageAnnotations[pdfPageNum]?.noteCards || [];
+                          const newCards = currentCards.map(c => c.id === updatedCard.id ? updatedCard : c);
+                          onSaveAnnotations(pdfPageNum, pageAnnotations[pdfPageNum]?.paths || [], newCards);
+                        }}
+                        onDelete={() => {
+                          const currentCards = pageAnnotations[pdfPageNum]?.noteCards || [];
+                          const newCards = currentCards.filter(c => c.id !== card.id);
+                          onSaveAnnotations(pdfPageNum, pageAnnotations[pdfPageNum]?.paths || [], newCards);
+                        }}
+                        onDuplicate={() => {
+                          const currentCards = pageAnnotations[pdfPageNum]?.noteCards || [];
+                          const duplicatedCard = {
+                            ...card,
+                            id: crypto.randomUUID(),
+                            x: Math.min(80, card.x + 5),
+                            y: Math.min(80, card.y + 5),
+                          };
+                          const newCards = [...currentCards, duplicatedCard];
+                          onSaveAnnotations(pdfPageNum, pageAnnotations[pdfPageNum]?.paths || [], newCards);
+                        }}
+                      />
+                    ))}
 
                     {/* Pending note popover */}
                     {pendingNote && pendingNote.page === pdfPageNum && (
@@ -385,6 +521,10 @@ export default function VirtualBook({
     return pages;
   };
 
+  const maxStackWidth = 14; // max pixels for paper edges
+  const leftStackWidth = numPages > 0 ? Math.max(1, Math.floor((pageNumber / numPages) * maxStackWidth)) : 0;
+  const rightStackWidth = numPages > 0 ? Math.max(1, Math.floor(((numPages - pageNumber) / numPages) * maxStackWidth)) : 0;
+
   if (!pdfUrl) return null;
 
   return (
@@ -420,12 +560,21 @@ export default function VirtualBook({
         .premium-book .react-pdf__Page canvas {
           display: block !important;
         }
+        
+        @keyframes flash-highlight {
+          0%, 100% { background-color: rgba(251, 191, 36, 0.2); }
+          50% { background-color: rgba(251, 191, 36, 0.85); box-shadow: 0 0 10px rgba(251, 191, 36, 0.5); }
+        }
+        .animate-flash-highlight {
+          animation: flash-highlight 0.8s ease-in-out 4;
+          border-radius: 2px;
+        }
       `}</style>
 
       {/* Full-width sentinel so we can measure available space */}
       <div ref={containerRef} className="w-full" />
 
-      <div className="relative select-none flex justify-center py-6">
+      <div className={`relative flex justify-center py-6 ${highlightModeActive ? "select-text" : "select-none"}`}>
         <Document
           key={pdfUrl}
           file={pdfUrl}
@@ -442,6 +591,33 @@ export default function VirtualBook({
             <div className="relative">
               {/* Hardcover spine shadow */}
               <div className="absolute top-0 left-1/2 -translate-x-1/2 w-4 h-full bg-gradient-to-r from-black/10 via-black/30 to-black/10 z-40 pointer-events-none hidden md:block" />
+
+              {/* Ultra-realistic Page Physics: Left and Right stack thickness edges */}
+              {!isMobile && pageNumber > 1 && (
+                <div 
+                  className="absolute top-1 bottom-1 bg-[#FAF6EE] border border-r-0 border-amber-900/10 shadow-md rounded-l transition-all duration-300 pointer-events-none"
+                  style={{
+                    left: `-${leftStackWidth}px`,
+                    width: `${leftStackWidth}px`,
+                    backgroundImage: "repeating-linear-gradient(to left, #FAF6EE, #FAF6EE 1.5px, #d2c5ae 1.5px, #d2c5ae 3px)",
+                    boxShadow: "-2px 4px 8px rgba(0,0,0,0.15)",
+                    zIndex: 20
+                  }}
+                />
+              )}
+              
+              {!isMobile && pageNumber < numPages && (
+                <div 
+                  className="absolute top-1 bottom-1 bg-[#FAF6EE] border border-l-0 border-amber-900/10 shadow-md rounded-r transition-all duration-300 pointer-events-none"
+                  style={{
+                    right: `-${rightStackWidth}px`,
+                    width: `${rightStackWidth}px`,
+                    backgroundImage: "repeating-linear-gradient(to right, #FAF6EE, #FAF6EE 1.5px, #d2c5ae 1.5px, #d2c5ae 3px)",
+                    boxShadow: "2px 4px 8px rgba(0,0,0,0.15)",
+                    zIndex: 20
+                  }}
+                />
+              )}
 
               <HTMLFlipBook
                 ref={flipBookRef}
@@ -471,7 +647,7 @@ export default function VirtualBook({
                 maxShadowOpacity={0.5}
                 mobileScrollSupport
                 clickEventForward
-                useMouseEvents
+                useMouseEvents={!highlightModeActive && !drawModeActive}
                 swipeDistance={30}
                 autoSize={false}
               >
